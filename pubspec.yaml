@@ -42,4 +42,6 @@ flutter_launcher_icons:
   android: true
   image_path: assets/savi.png
   adaptive_icon_background: "#B4553A"
-  adaptive_icon_foreground: assets/savi.png
+  adaptive_icon_foreground: assets/savi_foreground.png
+  adaptive_icon_foreground_inset: 9
+  adaptive_icon_monochrome: assets/savi_foreground.png
