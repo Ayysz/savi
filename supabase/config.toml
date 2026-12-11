@@ -1,0 +1,4 @@
+project_id = "savi"
+
+[functions.kirim-notifikasi]
+verify_jwt = false

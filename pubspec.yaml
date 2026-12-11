@@ -1,0 +1,45 @@
+name: uas_ammar_ayyis
+description: "Peminjaman inventaris UKM dengan sinkronisasi SQLite dan Supabase."
+publish_to: 'none' # Remove this line if you wish to publish to pub.dev
+version: 1.0.0+1
+environment:
+  sdk: ^3.13.4
+dependencies:
+  flutter:
+    sdk: flutter
+  supabase_flutter: ^2.18.4
+  http: ^1.6.0
+  sqflite: ^2.4.6
+  path: ^1.9.1
+  path_provider: ^2.1.6
+  shared_preferences: ^2.5.6
+  connectivity_plus: 7.0.0
+  uuid: ^4.7.0
+  image_picker: ^1.2.4
+  geolocator: ^14.0.1
+  flutter_map: ^8.4.0
+  latlong2: ^0.10.1
+  firebase_core: ^5.2.0
+  firebase_messaging: ^17.1.0
+  flutter_local_notifications: 21.0.0
+  timezone: ^0.11.2
+  flutter_timezone: ^5.1.1
+  intl: ^0.20.3
+  flutter_localizations:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  flutter_launcher_icons: ^0.14.4
+  sqflite_common_ffi: ^2.4.7
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/savi.png
+
+flutter_launcher_icons:
+  android: true
+  image_path: assets/savi.png
+  adaptive_icon_background: "#B4553A"
+  adaptive_icon_foreground: assets/savi.png

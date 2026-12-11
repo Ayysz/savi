@@ -1,0 +1,188 @@
+# Lokasi file: .github/workflows/release.yml
+# Workflow rilis Savi: build APK & AAB bertanda tangan, lalu lampirkan ke GitHub Release.
+# Jalan otomatis saat push tag versi (contoh: v1.0.0) atau manual dari tab Actions (tanpa membuat Release).
+
+name: Release Savi
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+
+permissions:
+  contents: write # Dibutuhkan untuk membuat GitHub Release
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build & rilis APK Savi
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter (stable)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: '3.47.5'
+          cache: true
+
+      # Versi diambil dari tag (v1.2.0 -> 1.2.0); build number dari nomor run agar selalu naik
+      - name: Tentukan versi build
+        id: versi
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == "tag" ]]; then
+            BUILD_NAME="${GITHUB_REF_NAME#v}"
+          else
+            BUILD_NAME="$(grep '^version:' pubspec.yaml | sed 's/version: *//; s/+.*//')"
+          fi
+          if [[ ! "$BUILD_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Format versi tidak valid: '$BUILD_NAME'. Gunakan tag seperti v1.0.0"
+            exit 1
+          fi
+          echo "build_name=$BUILD_NAME" >> "$GITHUB_OUTPUT"
+          echo "build_number=$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          echo "Versi rilis: $BUILD_NAME (build $GITHUB_RUN_NUMBER)"
+
+      - name: Install dependency
+        run: flutter pub get
+
+      # Gerbang verifikasi sesuai style guide: analyze bersih & test lulus sebelum build
+      - name: Analisis kode
+        run: flutter analyze
+
+      - name: Jalankan unit & widget test
+        run: flutter test
+
+      - name: Cek kelengkapan secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          KURANG=0
+          for NAMA in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_PASSWORD KEY_ALIAS \
+                      SUPABASE_URL SUPABASE_ANON_KEY GOOGLE_SERVICES_JSON_BASE64; do
+            if [[ -z "${!NAMA}" ]]; then
+              echo "::error::Secret $NAMA belum diisi di Settings > Secrets and variables > Actions"
+              KURANG=1
+            fi
+          done
+          exit $KURANG
+
+      # File rahasia dibuat dari secrets, tidak pernah di-commit ke repository
+      - name: Siapkan keystore & key.properties
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          echo "$KEYSTORE_BASE64" | base64 --decode > android/app/upload-keystore.jks
+          printf 'storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n' \
+            "$KEYSTORE_PASSWORD" "$KEY_PASSWORD" "$KEY_ALIAS" > android/key.properties
+
+      - name: Siapkan env.json & google-services.json
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          GOOGLE_SERVICES_JSON_BASE64: ${{ secrets.GOOGLE_SERVICES_JSON_BASE64 }}
+        run: |
+          jq -n --arg url "$SUPABASE_URL" --arg key "$SUPABASE_ANON_KEY" \
+            '{SUPABASE_URL: $url, SUPABASE_ANON_KEY: $key}' > env.json
+          echo "$GOOGLE_SERVICES_JSON_BASE64" | base64 --decode > android/app/google-services.json
+
+      - name: Build APK release
+        env:
+          BUILD_NAME: ${{ steps.versi.outputs.build_name }}
+          BUILD_NUMBER: ${{ steps.versi.outputs.build_number }}
+        run: |
+          flutter build apk --release \
+            --obfuscate --split-debug-info=build/symbols \
+            --dart-define-from-file=env.json \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      - name: Build AAB release
+        env:
+          BUILD_NAME: ${{ steps.versi.outputs.build_name }}
+          BUILD_NUMBER: ${{ steps.versi.outputs.build_number }}
+        run: |
+          flutter build appbundle --release \
+            --obfuscate --split-debug-info=build/symbols \
+            --dart-define-from-file=env.json \
+            --build-name="$BUILD_NAME" --build-number="$BUILD_NUMBER"
+
+      # Pastikan APK benar-benar ditandatangani keystore release, bukan debug key
+      - name: Verifikasi tanda tangan APK
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)"
+          "${BUILD_TOOLS}apksigner" verify --print-certs \
+            build/app/outputs/flutter-apk/app-release.apk | tee signing.txt
+          if grep -q "CN=Android Debug" signing.txt; then
+            echo "::error::APK masih memakai debug key. Periksa signingConfig di android/app/build.gradle.kts"
+            exit 1
+          fi
+
+      - name: Verifikasi tanda tangan AAB
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAB=build/app/outputs/bundle/release/app-release.aab
+          jarsigner -verify "$AAB"
+          apk_cert=$(awk -F': ' '/certificate SHA-256 digest:/{print toupper($2); exit}' signing.txt)
+          bundle_cert=$(keytool -printcert -jarfile "$AAB" | awk '/SHA256:/{gsub(":","",$2);print toupper($2);exit}')
+          test -n "$apk_cert" && test "$apk_cert" = "$bundle_cert"
+
+      - name: Kumpulkan file rilis
+        env:
+          BUILD_NAME: ${{ steps.versi.outputs.build_name }}
+        run: |
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-release.apk "dist/Savi-v${BUILD_NAME}.apk"
+          cp build/app/outputs/bundle/release/app-release.aab "dist/Savi-v${BUILD_NAME}.aab"
+          (cd build && zip -qr "../dist/Savi-v${BUILD_NAME}-debug-symbols.zip" symbols)
+          (cd dist && sha256sum *.apk *.aab > SHA256SUMS.txt)
+          ls -lh dist
+
+      - name: Upload artifact build
+        uses: actions/upload-artifact@v7
+        with:
+          name: savi-v${{ steps.versi.outputs.build_name }}-build${{ steps.versi.outputs.build_number }}
+          path: dist/
+          retention-days: 30
+
+      - name: Buat GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v3
+        with:
+          name: Savi ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            dist/Savi-v*.apk
+            dist/Savi-v*.aab
+            dist/SHA256SUMS.txt
+
+      # Wajib: hapus file rahasia sementara walau langkah sebelumnya gagal
+      - name: Hapus file rahasia sementara
+        if: always()
+        run: |
+          rm -f android/app/upload-keystore.jks android/key.properties \
+                env.json android/app/google-services.json signing.txt
