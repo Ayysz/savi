@@ -55,6 +55,28 @@ Deno.serve(async (req) => {
       }, true);
       return Response.json({ valid: probe.ok }, { status: probe.ok ? 200 : 502 });
     }
+    // Hanya perintah bertanda tangan dari antrean privat. Tidak membuat pinjaman.
+    if (event.type === "TEST_ADMIN") {
+      const { data: device, error } = await db.from("device_tokens")
+        .select("token, profiles!inner(role)").eq("profiles.role", "admin")
+        .eq("user_id", event.user_id).order("updated_at", { ascending: false })
+        .limit(1).maybeSingle();
+      if (error) throw error;
+      if (!device) return Response.json({ terkirim: 0 });
+      const response = await send(account, {
+        fid: device.token,
+        notification: {
+          title: "[TES] Savi · Pengajuan baru",
+          body: "Simulasi pengajuan peminjaman 1 proyektor dari anggota. Tidak perlu diproses.",
+        },
+        data: { jenis: "tes_pengajuan" },
+        android: { priority: "high", ttl: "60s", notification: { tag: "savi-tes-pengajuan" } },
+      });
+      if (response.ok) return Response.json({ terkirim: 1 });
+      const result = await response.json();
+      const code = result.error?.details?.find((d: { errorCode?: string }) => d.errorCode)?.errorCode;
+      return Response.json({ terkirim: 0, fcm: code ?? response.status }, { status: 502 });
+    }
     const fresh = event.type === "INSERT" && event.status === "menunggu";
     const changed = event.type === "UPDATE" && ["dipinjam", "ditolak", "dikembalikan"].includes(event.status);
     if (!fresh && !changed) return new Response(null, { status: 204 });

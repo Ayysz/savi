@@ -71,6 +71,23 @@ Untuk proyek baru, selesaikan migrasi sebelum memasang pemicu berikut. Pada back
 
 ### Menguji push
 
+#### Simulasi pengajuan dengan satu HP
+
+Pasang Savi v1.0.2 atau lebih baru. Masuk sekali sebagai `admin@admin.com`, izinkan notifikasi dan sinkronkan saat online. Biarkan akun admin tetap masuk. Untuk menguji notifikasi di latar belakang, tekan tombol Home di HP.
+
+Dari folder proyek di laptop, jalankan salah satu perintah berikut.
+
+```sh
+node tool/test_fcm.mjs --cek
+node tool/test_fcm.mjs
+```
+
+`--cek` hanya menghitung perangkat admin yang terdaftar. Perintah tanpa opsi mengirim satu pemberitahuan **[TES] Savi · Pengajuan baru** ke perangkat admin yang paling baru terdaftar. Tes ini tidak membuat pinjaman atau mengubah stok. Jika FCM menerima pesan, periksa panel notifikasi di HP untuk memastikan pesan tampil.
+
+[Skrip Node.js](tool/test_fcm.mjs) memakai Node.js 22+, npm, `env.json` dan sesi Supabase CLI dari proyek yang ditautkan. Untuk laptop baru, jalankan `npx supabase login` dan `npx supabase link --project-ref <project-ref>` terlebih dahulu. Kunci privat tetap di server. Mode pengiriman memerlukan versi terbaru fungsi `kirim-notifikasi`.
+
+#### Pengujian server tanpa HP
+
 [Tes SQL](supabase/tests/push.sql) menguji perubahan status dengan tabel sementara dan rollback. Untuk memeriksa koneksi Vault, Edge Function dan FCM tanpa mengirim notifikasi, jalankan kueri ini di SQL Editor.
 
 ```sql

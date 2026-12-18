@@ -1,7 +1,7 @@
 name: uas_ammar_ayyis
 description: "Peminjaman inventaris UKM dengan sinkronisasi SQLite dan Supabase."
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
-version: 1.0.1+2
+version: 1.0.2+3
 environment:
   sdk: ^3.13.4
 dependencies:
