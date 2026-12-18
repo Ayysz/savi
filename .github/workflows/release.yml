@@ -146,10 +146,20 @@ jobs:
         run: |
           set -euo pipefail
           AAB=build/app/outputs/bundle/release/app-release.aab
-          jarsigner -verify "$AAB"
-          apk_cert=$(awk -F': ' '/certificate SHA-256 digest:/{print toupper($2); exit}' signing.txt)
-          bundle_cert=$(keytool -printcert -jarfile "$AAB" | awk '/SHA256:/{gsub(":","",$2);print toupper($2);exit}')
-          test -n "$apk_cert" && test "$apk_cert" = "$bundle_cert"
+          verification=$(jarsigner -J-Duser.language=en -verify "$AAB")
+          if ! grep -Fxq 'jar verified.' <<< "$verification"; then
+            echo "::error::Tanda tangan AAB tidak valid."
+            exit 1
+          fi
+          # apksigner bisa memakai awalan "Signer #1" atau "V2 Signer:".
+          apk_cert=$(awk '/certificate SHA-256 digest:/{print toupper($NF); exit}' signing.txt)
+          certificate=$(keytool -J-Duser.language=en -printcert -jarfile "$AAB")
+          bundle_cert=$(awk '/SHA256:/{gsub(":","",$NF); print toupper($NF); exit}' <<< "$certificate")
+          if [[ ! "$apk_cert" =~ ^[A-F0-9]{64}$ || "$apk_cert" != "$bundle_cert" ]]; then
+            echo "::error::SHA-256 sertifikat APK dan AAB tidak cocok atau tidak terbaca."
+            exit 1
+          fi
+          echo "SHA-256 sertifikat APK dan AAB cocok: $apk_cert"
 
       - name: Kumpulkan file rilis
         env:

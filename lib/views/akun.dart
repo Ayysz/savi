@@ -281,7 +281,7 @@ class AboutSavi extends StatelessWidget {
           child: Image.asset('assets/savi.png', height: 80),
         ),
         const Section('Savi · Save Inventory'),
-        const Text('Aplikasi peminjaman inventaris UKM. Versi 1.0.0.'),
+        const Text('Aplikasi peminjaman inventaris UKM. Versi 1.0.1.'),
         const Section('Pembuat'),
         const Text('Ammar Ayyis'),
         if (nim.isNotEmpty) const Text('NIM $nim'),
