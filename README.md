@@ -10,9 +10,9 @@ Delapan belas pratinjau menampilkan widget aplikasi pada ukuran 390 × 844 denga
 
 Proyek ini memakai Flutter 3.47.5, Dart 3.13.4, Java 17 dan Android SDK 36. Nama paket Android adalah `com.unpam.sipeh02.savi`. Versi minimum Android adalah 7.0 (API 24).
 
-1. Terapkan `supabase/migrations/202612100001_savi.sql` ke proyek Supabase Savi melalui SQL Editor. Jika memakai CLI yang sudah masuk, jalankan `supabase link --project-ref <project-ref>` lalu `supabase db push`. `supabase/seed.sql` mengisi empat barang contoh dan aman dijalankan kembali.
-2. Aktifkan penyedia Email di Supabase Auth. Salin `env.example.json` menjadi `env.json` lalu isi URL dan **publishable key atau anon key** proyek. Isi `AUTHOR_NIM` bila NIM pembuat sudah tersedia.
-3. Daftarkan aplikasi Android dengan nama paket di atas di proyek Firebase. Simpan konfigurasi klien di `android/app/google-services.json`. Konfigurasi pengirim push dijelaskan di bagian notifikasi.
+1. Di proyek Supabase untuk Savi, buka **SQL Editor** dan jalankan [migrasi Savi](supabase/migrations/202612100001_savi.sql) sekali sebelum membuat akun pertama. Migrasi membuat tabel `profiles`, `barang`, `peminjaman` dan `device_tokens`, kebijakan akses serta dua bucket privat `foto-barang` dan `foto-kondisi`. Jika tabel sudah ada, cek skemanya sebelum menjalankan migrasi. Untuk proyek baru yang memakai CLI, pilih jalur `supabase link --project-ref <project-ref>` lalu `supabase db push` sebagai alternatif SQL Editor. [Data contoh](supabase/seed.sql) mengisi empat barang dan aman dijalankan kembali.
+2. Aktifkan penyedia Email di Supabase Auth. Salin [env.example.json](env.example.json) menjadi `env.json` di samping `pubspec.yaml`. Isi `SUPABASE_URL` dengan URL proyek HTTPS dan `SUPABASE_ANON_KEY` dengan **publishable key** atau **anon key** dari proyek yang sama. `AUTHOR_NIM` opsional. Nilai ini ikut dikemas ke aplikasi. Simpan kunci `service_role`, `sb_secret_...` dan akun layanan hanya di server.
+3. Daftarkan aplikasi Android `com.unpam.sipeh02.savi` di Firebase. Unduh konfigurasi aplikasi Android dan simpan di `android/app/google-services.json`. Ikuti [langkah notifikasi](#notifikasi) untuk mengaktifkan pengiriman dari server.
 4. Jalankan perintah berikut dari folder yang berisi `pubspec.yaml`.
 
 ```sh
@@ -69,7 +69,22 @@ Pengajuan menyimpan jumlah yang diminta. Persetujuan mengurangi stok dalam satu 
 
 Savi mendaftarkan Firebase Installation ID di `device_tokens` dan mengirim pesan melalui HTTP v1. Pengingat H−1 dan H+1 dijadwalkan di perangkat berdasarkan zona waktu dan jam pilihan pengguna. [Referensi pesan FCM](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)
 
-## Pengujian dan build
+## Build release di Windows
+
+Buka PowerShell di folder proyek. Pastikan `flutter.bat` tersedia di PATH, `JAVA_HOME` menunjuk ke JDK, dan `ANDROID_HOME` menunjuk ke Android SDK dengan Build Tools 36.0.0. Gunakan keystore yang sama untuk setiap pembaruan. Simpan cadangan privat keystore dan `android/key.properties` di luar repo. Properti `storeFile` relatif terhadap `android/app`, disertai `storePassword`, `keyAlias` dan `keyPassword`.
+
+```powershell
+.\release.ps1 -CheckOnly
+.\release.ps1
+```
+
+Perintah pertama memeriksa alat, sertifikat dan konfigurasi klien secara lokal. Perintah kedua juga mengunci versi dependensi sesuai `pubspec.lock`, menjalankan analisis dan tes, membangun APK dan AAB, lalu mencocokkan kedua tanda tangan dengan keystore. Hasil beserta `SHA256SUMS.txt` ada di `build/release/` per versi dan waktu build. Angka setelah `+` pada `version` di `pubspec.yaml` adalah nomor build. Naikkan untuk pembaruan yang akan dibagikan.
+
+Simpan salinan simbol dari `build/symbols/` sebelum menjalankan `flutter clean`. Build lokal tidak mengunggah berkas atau membuat tag Git. Uji login, sinkronisasi dan push pada perangkat sebelum distribusi.
+
+Jika berkas klien belum tersedia, `.\release.ps1 -TestBuild` tetap dapat menguji kompilasi dan signing. Hasilnya khusus pengujian di `build/uji/`. Tanpa `env.json`, login tidak tersedia. Tanpa `google-services.json`, push Firebase tidak tersedia.
+
+## Pengujian dan build manual
 
 ```sh
 flutter analyze
@@ -80,7 +95,7 @@ flutter build appbundle --release --obfuscate --split-debug-info=build/symbols -
 
 Tes Flutter mencakup validasi, pergantian tab, dialog hapus, antrean SQLite setelah restart, penggabungan update, konflik pembatalan, dan jadwal pengingat. Untuk menguji izin dan stok setelah migrasi, jalankan `psql -v ON_ERROR_STOP=1 -f supabase/tests/stok_dan_peran.sql` pada database uji sebagai pemilik database. Uji SQL memakai transaksi yang diakhiri dengan rollback.
 
-Build release lokal membaca `android/key.properties`. Properti yang diperlukan adalah `storeFile`, `storePassword`, `keyAlias`, dan `keyPassword`. `storeFile` relatif terhadap `android/app`. Simpan cadangan privat keystore dan konfigurasi signing. Fallback debug digunakan ketika berkas signing lokal belum tersedia.
+Perintah Flutter langsung memakai tanda tangan debug jika `android/key.properties` tidak ada. Skrip `release.ps1` akan berhenti dalam kondisi tersebut.
 
 Workflow `.github/workflows/release.yml` menguji kode, membangun APK dan AAB bertanda tangan, lalu mengunggah artifact, checksum dan simbol debug. Siapkan repository secrets `KEYSTORE_BASE64`, `KEYSTORE_PASSWORD`, `KEY_PASSWORD`, `KEY_ALIAS`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, dan `GOOGLE_SERVICES_JSON_BASE64`. Dispatch manual menghasilkan artifact. Push tag `vMAJOR.MINOR.PATCH` menerbitkan GitHub Release.
 
