@@ -21,18 +21,48 @@ async function accessToken(account: Account) {
   return cached.token;
 }
 
-Deno.serve(async (req) => {
+async function signedBody(req: Request) {
   const secret = Deno.env.get("WEBHOOK_SECRET");
-  if (!secret || req.headers.get("x-savi-webhook") !== secret) return new Response("Akses ditolak", { status: 401 });
+  const signature = req.headers.get("x-savi-webhook");
+  if (!secret || !signature || !/^[a-f0-9]{64}$/.test(signature)) return null;
+  const body = await req.arrayBuffer();
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+  const mac = Uint8Array.from(signature.match(/../g)!, (pair) => parseInt(pair, 16));
+  if (!await crypto.subtle.verify("HMAC", key, mac, body)) return null;
+  const event = JSON.parse(new TextDecoder().decode(body));
+  if (!Number.isSafeInteger(event.iat) || Math.abs(Date.now() / 1000 - event.iat) > 300) return null;
+  return event;
+}
+
+async function send(account: Account, message: object, validateOnly = false) {
+  const bearer = await accessToken(account);
+  return fetch("https://fcm.googleapis.com/v1/projects/" + account.project_id + "/messages:send", {
+    method: "POST", headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
+    body: JSON.stringify({ message, validate_only: validateOnly }),
+  });
+}
+
+Deno.serve(async (req) => {
   if (req.method !== "POST") return new Response(null, { status: 405 });
   try {
-    const event = await req.json();
-    const record = event.record;
-    if (event.table !== "peminjaman" || event.schema !== "public" || !record) return new Response(null, { status: 204 });
-    const fresh = event.type === "INSERT" && record.status === "menunggu";
-    const changed = event.type === "UPDATE" && event.old_record?.status !== record.status &&
-      ["dipinjam", "ditolak", "dikembalikan"].includes(record.status);
+    const event = await signedBody(req);
+    if (!event) return new Response("Akses ditolak", { status: 401 });
+    const account: Account = JSON.parse(Deno.env.get("FIREBASE_SERVICE_ACCOUNT")!);
+    if (event.type === "VALIDATE") {
+      const probe = await send(account, {
+        topic: "savi_validation_only", notification: { title: "Savi", body: "Uji konfigurasi" },
+      }, true);
+      return Response.json({ valid: probe.ok }, { status: probe.ok ? 200 : 502 });
+    }
+    const fresh = event.type === "INSERT" && event.status === "menunggu";
+    const changed = event.type === "UPDATE" && ["dipinjam", "ditolak", "dikembalikan"].includes(event.status);
     if (!fresh && !changed) return new Response(null, { status: 204 });
+    const { data: record, error: recordError } = await db.from("peminjaman")
+      .select("id,barang_id,peminjam_id,status,jumlah,tanggal_jatuh_tempo,alasan_tolak")
+      .eq("id", event.id).eq("status", event.status).is("deleted_at", null).maybeSingle();
+    if (recordError) throw recordError;
+    if (!record) return new Response(null, { status: 204 });
     const { data: item, error: itemError } = await db.from("barang").select("nama").eq("id", record.barang_id).single();
     if (itemError) throw itemError;
     const { data: person, error: personError } = await db.from("profiles").select("nama").eq("id", record.peminjam_id).single();
@@ -47,14 +77,11 @@ Deno.serve(async (req) => {
     const { data: devices, error } = await query;
     if (error) throw error;
     if (!devices.length) return Response.json({ terkirim: 0 });
-    const account: Account = JSON.parse(Deno.env.get("FIREBASE_SERVICE_ACCOUNT")!);
-    const bearer = await accessToken(account);
     let sent = 0;
     for (const { token } of devices) {
-      const resp = await fetch("https://fcm.googleapis.com/v1/projects/" + account.project_id + "/messages:send", {
-        method: "POST", headers: { Authorization: "Bearer " + bearer, "Content-Type": "application/json" },
-        body: JSON.stringify({ message: { fid: token, notification: { title: "Savi · Peminjaman", body },
-          data: { peminjaman_id: record.id }, android: { notification: { tag: record.id + "-" + record.status } } } }),
+      const resp = await send(account, {
+        fid: token, notification: { title: "Savi · Peminjaman", body },
+        data: { peminjaman_id: record.id }, android: { notification: { tag: record.id + "-" + record.status } },
       });
       if (resp.ok) { sent++; continue; }
       const result = await resp.json();

@@ -52,7 +52,7 @@ flowchart LR
   API --> SY --> L
   VM --> RPC[RPC keputusan admin]
   RPC --> PG[(PostgreSQL)]
-  PG --> WH[Database Webhook]
+  PG --> WH[Trigger PostgreSQL dan pg_net]
   WH --> EF[kirim-notifikasi]
   EF --> FCM[Firebase Cloud Messaging]
 ```
@@ -61,11 +61,29 @@ Pengajuan menyimpan jumlah yang diminta. Persetujuan mengurangi stok dalam satu 
 
 ## Notifikasi
 
-1. Aktifkan Firebase Cloud Messaging API pada proyek Firebase dan beri akun layanan izin `cloudmessaging.messages.create`.
-2. Di **Supabase → Edge Functions → Secrets**, isi `FIREBASE_SERVICE_ACCOUNT` dengan JSON akun layanan Firebase dan `WEBHOOK_SECRET` dengan nilai acak khusus proyek. Edge Function menggunakan `SUPABASE_URL` dan `SUPABASE_SERVICE_ROLE_KEY` bawaan lingkungan Supabase.
-3. Jalankan `supabase functions deploy kirim-notifikasi` dari proyek yang sudah ditautkan. Fungsi memeriksa header rahasia yang dikirim webhook.
-4. Buat Database Webhook untuk `public.peminjaman`, peristiwa **INSERT** dan **UPDATE**. Gunakan HTTP POST ke `https://<project-ref>.supabase.co/functions/v1/kirim-notifikasi` dengan header `Content-Type: application/json` dan `x-savi-webhook` berisi nilai `WEBHOOK_SECRET`.
-5. Buka aplikasi sebagai admin dan anggota pada dua perangkat, izinkan notifikasi, lalu ajukan dan setujui pinjaman. Pengajuan yang dibuat saat offline baru mengirim push sesudah tersinkron.
+Untuk proyek baru, selesaikan migrasi sebelum memasang pemicu berikut. Pada backend yang sudah aktif, gunakan bagian pengujian di bawah untuk mengecek konfigurasi.
+
+1. Di Firebase, aktifkan Cloud Messaging API. Buat akun layanan khusus pengirim dengan peran **Firebase Cloud Messaging API Admin** pada proyek aplikasi Android. [Panduan FCM HTTP v1](https://firebase.google.com/docs/cloud-messaging/send/v1-api)
+2. Di Supabase Vault, simpan `savi_project_url` berisi `https://<project-ref>.supabase.co` tanpa garis miring di akhir dan `savi_webhook_secret` berisi 32 byte acak dalam format heksadesimal.
+3. Di **Edge Functions → Secrets**, isi `FIREBASE_SERVICE_ACCOUNT` dengan JSON akun pengirim dan `WEBHOOK_SECRET` dengan nilai yang sama persis dengan `savi_webhook_secret`. Simpan kunci privat di server. Fungsi juga menggunakan `SUPABASE_URL` dan `SUPABASE_SERVICE_ROLE_KEY` bawaan Supabase.
+4. Jalankan `supabase functions deploy kirim-notifikasi --use-api` dari proyek yang sudah ditautkan. Pengaturan `verify_jwt = false` di `supabase/config.toml` berlaku khusus fungsi ini. Fungsi memeriksa tanda tangan HMAC-SHA256 atas isi permintaan dan menolak tanda tangan yang lebih lama dari lima menit.
+5. Jalankan [setup_push.sql](supabase/setup_push.sql) di SQL Editor. Skrip memasang satu trigger `savi_push_peminjaman` pada `public.peminjaman` dan mengirimkan kejadian lewat `pg_net`. Hindari webhook kedua untuk kejadian yang sama agar pesan tidak terkirim ganda.
+
+### Menguji push
+
+[Tes SQL](supabase/tests/push.sql) menguji perubahan status dengan tabel sementara dan rollback. Untuk memeriksa koneksi Vault, Edge Function dan FCM tanpa mengirim notifikasi, jalankan kueri ini di SQL Editor.
+
+```sql
+select savi_private.enqueue_push('{"type":"VALIDATE"}'::jsonb) as request_id;
+```
+
+Tunggu beberapa detik lalu ganti `123` dengan ID dari hasil kueri tadi.
+
+```sql
+select status_code, content, error_msg from net._http_response where id = 123;
+```
+
+Hasil yang diharapkan adalah HTTP 200 dengan `{"valid":true}`. Untuk menguji penerimaan di perangkat, masuk sebagai admin dan anggota di dua HP, izinkan notifikasi, lalu ajukan dan setujui pinjaman. Admin menerima pengajuan baru. Anggota menerima perubahan status. Pengajuan offline baru mengirim push sesudah sinkronisasi.
 
 Savi mendaftarkan Firebase Installation ID di `device_tokens` dan mengirim pesan melalui HTTP v1. Pengingat H−1 dan H+1 dijadwalkan di perangkat berdasarkan zona waktu dan jam pilihan pengguna. [Referensi pesan FCM](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages)
 
